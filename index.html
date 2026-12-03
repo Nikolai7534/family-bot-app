@@ -1069,7 +1069,9 @@
         let itemsHtml = items.map((item, idx) => `
           <div class="list-item ${item.done ? 'done' : ''}" onclick="toggleNoteItem(${note.id}, ${idx})">
             <div class="checkbox"></div>
+            <span class="item-num">${idx + 1}.</span>
             <div class="item-text">${escapeHtml(item.text)}</div>
+            <button class="item-del-btn" onclick="deleteNoteItem(event, ${note.id}, ${idx})">✕</button>
           </div>
         `).join('');
 
@@ -1404,10 +1406,12 @@
         let itemsHtml = items.map((item, idx) => `
           <div class="list-item ${item.done ? 'done' : ''}" onclick="toggleNoteItem(${task.id}, ${idx})">
             <div class="checkbox"></div>
+            <span class="item-num">${idx + 1}.</span>
             <div class="item-text">${escapeHtml(item.text)}</div>
+            <button class="item-del-btn" onclick="deleteNoteItem(event, ${task.id}, ${idx})">✕</button>
           </div>
         `).join('');
-
+        
         card.innerHTML = `
           <div class="card-header" onclick="toggleAccordion(${task.id})">
             ${prog.fillHtml}
