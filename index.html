@@ -211,6 +211,13 @@
     .cal-day-num { font-size: 14px; font-weight: 800; color: #E2E8F0; line-height: 1; text-shadow: 0 1px 3px rgba(0,0,0,0.65); }
     .cal-day.selected .cal-day-num { color: #fff; }
     .cal-day-cnt { font-size: 9px; font-weight: 800; color: rgba(255,255,255,0.85); margin-top: 2px; text-shadow: 0 1px 2px rgba(0,0,0,0.7); }
+    .cal-day-hist-dot { width: 5px; height: 5px; border-radius: 50%; background: rgba(148, 163, 184, 0.55); margin-top: 2px; }
+    .cal-ev-card.done-card { opacity: 0.66; border-left-color: #475569 !important; background: rgba(15, 23, 42, 0.65); }
+    .cal-ev-card.done-card .cal-ev-title { text-decoration: line-through; color: #94A3B8; }
+    .cal-restore-btn { background: rgba(59, 130, 246, 0.18); border: 1px solid rgba(96, 165, 250, 0.35); color: #93C5FD; border-radius: 8px; padding: 6px 9px; font-size: 13px; font-weight: 800; cursor: pointer; }
+    .cal-hist-divider { font-size: 11px; font-weight: 800; color: #64748B; text-transform: uppercase; letter-spacing: 0.6px; margin: 14px 0 8px 4px; }
+    .cal-hist-search-wrap { display: none; margin-bottom: 10px; }
+    .cal-hist-search-wrap.open { display: block; }
     .cal-dots { display: flex; gap: 3px; flex-wrap: wrap; justify-content: center; margin-top: 5px; max-width: 30px; }
     .cal-dot { width: 5px; height: 5px; border-radius: 50%; }
 
@@ -757,8 +764,9 @@
     </div>
 
     <div class="cal-actions-row">
-      <button class="cal-view-btn active" id="cal-tab-day" onclick="calSetView('day')">Selected Day</button>
-      <button class="cal-view-btn" id="cal-tab-all" onclick="calSetView('all')">All Plans</button>
+      <button class="cal-view-btn active" id="cal-tab-day" onclick="calSetView('day')">Day</button>
+      <button class="cal-view-btn" id="cal-tab-all" onclick="calSetView('all')">All</button>
+      <button class="cal-view-btn" id="cal-tab-history" onclick="calSetView('history')">History</button>
       <button class="cal-add-toggle" onclick="toggleCalForm()">+ Add</button>
     </div>
 
@@ -788,6 +796,9 @@
         <button type="button" class="cal-cat-chip" data-cat="pet" onclick="calPickCat('pet', this)">🐾 Pet</button>
       </div>
       <button class="wish-submit" style="background:#0D9488;" onclick="createCalEvent()">Save Event</button>
+    </div>
+    <div id="cal-hist-search-wrap" class="cal-hist-search-wrap">
+      <input type="text" id="cal-hist-search" class="wish-input" style="margin-bottom:0;" placeholder="🔍 Search past events (title or date)..." oninput="calHistSearch = this.value; renderCalendarList(fmtLocalDate(new Date()));">
     </div>
     <div id="cal-events-list"></div>
 
@@ -2551,6 +2562,7 @@
 
     let calPlans = [];
     let calViewMode = "day";
+    let calHistSearch = "";
     let calSelectedCat = "normal";
 
     function fmtLocalDate(d) {
@@ -2612,7 +2624,7 @@
     async function fetchCalendar() {
       if (!currentAuthKey) { openAuthLock(); return; }
       try {
-        const res = await fetch(`${API_BASE}/api/calendar`);
+        const res = await fetch(`${API_BASE}/api/calendar?include_done=1`);
         if (res.status === 401) { openAuthLock(); return; }
         if (!res.ok) throw new Error("Status: " + res.status);
         calPlans = await res.json();
@@ -2642,6 +2654,7 @@
       calViewMode = "day";
       document.getElementById("cal-tab-day").classList.add("active");
       document.getElementById("cal-tab-all").classList.remove("active");
+      document.getElementById("cal-tab-history")?.classList.remove("active");
       const startIn = document.getElementById("cal-in-start");
       if (startIn) startIn.value = isoToShortInput(dateStr);
       renderCalendar();
@@ -2651,6 +2664,7 @@
       calViewMode = mode;
       document.getElementById("cal-tab-day").classList.toggle("active", mode === "day");
       document.getElementById("cal-tab-all").classList.toggle("active", mode === "all");
+      document.getElementById("cal-tab-history")?.classList.toggle("active", mode === "history");
       renderCalendar();
     }
 
@@ -2689,6 +2703,9 @@
       const firstDay = new Date(calCurYear, calCurMonth, 1).getDay();
       const daysInMonth = new Date(calCurYear, calCurMonth + 1, 0).getDate();
 
+      const activePlans = calPlans.filter(p => !p.is_done);
+      const donePlans = calPlans.filter(p => !!p.is_done);
+
       for (let i = 0; i < firstDay; i++) {
         const empty = document.createElement("div");
         empty.className = "cal-day empty";
@@ -2703,85 +2720,143 @@
         if (dateStr === calSelectedDate && calViewMode === "day") cell.classList.add("selected");
         cell.onclick = () => calSelectDate(dateStr);
 
-        const dayPlans = calPlans.filter(p => {
+        const dayActive = activePlans.filter(p => {
           if (dateStr === todayStr && p.start_date < todayStr) return true;
           return p.start_date <= dateStr && p.end_date >= dateStr;
         });
+        const dayDone = donePlans.filter(p => p.start_date <= dateStr && p.end_date >= dateStr);
 
-        const cats = dayPlans.map(p => (dateStr === todayStr && p.start_date < todayStr) ? "important" : (p.category || "normal"));
+        const cats = dayActive.map(p => (dateStr === todayStr && p.start_date < todayStr) ? "important" : (p.category || "normal"));
         const bg = buildCellBackground(cats);
         if (bg) cell.style.background = bg;
 
-        const cntHtml = dayPlans.length > 1 ? `<div class="cal-day-cnt">•${dayPlans.length}</div>` : "";
-        cell.innerHTML = `<div class="cal-day-num">${d}</div>${cntHtml}`;
+        let subHtml = "";
+        if (dayActive.length > 1) {
+          subHtml = `<div class="cal-day-cnt">•${dayActive.length}</div>`;
+        } else if (dayDone.length > 0 && dayActive.length === 0) {
+          subHtml = `<div class="cal-day-hist-dot"></div>`;
+        }
+        cell.innerHTML = `<div class="cal-day-num">${d}</div>${subHtml}`;
         grid.appendChild(cell);
       }
 
       renderCalendarList(todayStr);
     }
 
+    function buildCalCard(p, todayDt, isDone) {
+      const sDt = parseLocalDate(p.start_date);
+      const eDt = parseLocalDate(p.end_date);
+      const diff = Math.round((sDt - todayDt) / 86400000);
+
+      let badgeHtml = "";
+      if (isDone) {
+        badgeHtml = `<span class="cal-badge" style="background:rgba(34,197,94,0.16); color:#86EFAC;">✓ Done</span>`;
+      } else if (sDt <= todayDt && todayDt <= eDt) {
+        badgeHtml = `<span class="cal-badge today">🔥 Today</span>`;
+      } else if (diff === 1) {
+        badgeHtml = `<span class="cal-badge today">⏳ Tomorrow</span>`;
+      } else if (diff > 1) {
+        badgeHtml = `<span class="cal-badge">⏳ in ${diff}d</span>`;
+      } else {
+        badgeHtml = `<span class="cal-badge overdue">⚠️ Overdue ${Math.abs(diff)}d</span>`;
+      }
+
+      const sLbl = p.start_date.split("-").reverse().join(".");
+      const eLbl = p.end_date.split("-").reverse().join(".");
+      const dateLbl = p.start_date !== p.end_date ? `${sLbl.slice(0,5)} – ${eLbl}` : sLbl;
+      const timeBadge = p.event_time ? `<span class="cal-badge">⏰ ${p.event_time}</span>` : "";
+      const icon = CAL_CAT_ICONS[p.category] || "▫️";
+
+      const card = document.createElement("div");
+      card.className = `cal-ev-card cat-${p.category || "normal"}${isDone ? " done-card" : ""}`;
+      const btnsHtml = isDone
+        ? `<button class="cal-restore-btn" title="Restore" onclick="restoreCalEvent(${p.id})">↺</button>
+           <button class="del-btn" title="Delete permanently" onclick="deleteCalEvent(${p.id})">✕</button>`
+        : `<button class="cal-move-btn" onclick="openCalMove(${p.id})">↻</button>
+           <button class="cal-done-btn" onclick="markCalDone(${p.id})">✓</button>
+           <button class="del-btn" onclick="deleteCalEvent(${p.id})">✕</button>`;
+
+      card.innerHTML = `
+        <div style="flex:1; min-width:0;">
+          <div class="cal-ev-title">${icon} ${escapeHtml(p.title)}</div>
+          <div class="cal-ev-meta">
+            <span>📅 ${dateLbl}</span>
+            ${timeBadge}
+            ${badgeHtml}
+          </div>
+        </div>
+        <div class="cal-ev-btns">${btnsHtml}</div>
+      `;
+      return card;
+    }
+
     function renderCalendarList(todayStr) {
       const container = document.getElementById("cal-events-list");
+      const searchWrap = document.getElementById("cal-hist-search-wrap");
+      if (searchWrap) searchWrap.classList.toggle("open", calViewMode === "history");
       container.innerHTML = "";
       const todayDt = parseLocalDate(todayStr);
 
-      let list = [];
-      if (calViewMode === "all") {
-        list = [...calPlans];
-      } else {
-        list = calPlans.filter(p => {
-          if (calSelectedDate === todayStr) return p.start_date <= todayStr;
-          return p.start_date <= calSelectedDate && p.end_date >= calSelectedDate;
-        });
-      }
+      const activePlans = calPlans.filter(p => !p.is_done);
+      const donePlans = calPlans.filter(p => !!p.is_done);
 
-      if (list.length === 0) {
-        const label = calViewMode === "all" ? "No active plans yet." : `No plans for ${calSelectedDate.split("-").reverse().join(".")}.`;
-        container.innerHTML = `<div style="text-align:center; padding:26px; color:#64748B; font-size:14px;">${label}</div>`;
+      if (calViewMode === "history") {
+        const q = (calHistSearch || "").trim().toLowerCase();
+        const hist = donePlans
+          .filter(p => {
+            if (!q) return true;
+            const dStr = p.start_date.split("-").reverse().join(".");
+            return (p.title || "").toLowerCase().includes(q) || dStr.includes(q) || (p.start_date || "").includes(q);
+          })
+          .sort((a, b) => b.start_date.localeCompare(a.start_date) || b.id - a.id);
+
+        if (hist.length === 0) {
+          container.innerHTML = `<div style="text-align:center; padding:26px; color:#64748B; font-size:14px;">${q ? "Nothing found in history." : "No completed events yet."}</div>`;
+          return;
+        }
+        hist.forEach(p => container.appendChild(buildCalCard(p, todayDt, true)));
         return;
       }
 
-      list.forEach(p => {
-        const sDt = parseLocalDate(p.start_date);
-        const eDt = parseLocalDate(p.end_date);
-        const diff = Math.round((sDt - todayDt) / 86400000);
-
-        let badgeHtml = "";
-        if (sDt <= todayDt && todayDt <= eDt) {
-          badgeHtml = `<span class="cal-badge today">🔥 Today</span>`;
-        } else if (diff === 1) {
-          badgeHtml = `<span class="cal-badge today">⏳ Tomorrow</span>`;
-        } else if (diff > 1) {
-          badgeHtml = `<span class="cal-badge">⏳ in ${diff}d</span>`;
-        } else {
-          badgeHtml = `<span class="cal-badge overdue">⚠️ Overdue ${Math.abs(diff)}d</span>`;
+      if (calViewMode === "all") {
+        if (activePlans.length === 0) {
+          container.innerHTML = `<div style="text-align:center; padding:26px; color:#64748B; font-size:14px;">No active plans yet.</div>`;
+          return;
         }
+        activePlans.forEach(p => container.appendChild(buildCalCard(p, todayDt, false)));
+        return;
+      }
 
-        const sLbl = p.start_date.split("-").reverse().join(".");
-        const eLbl = p.end_date.split("-").reverse().join(".");
-        const dateLbl = p.start_date !== p.end_date ? `${sLbl.slice(0,5)} – ${eLbl}` : sLbl;
-        const timeBadge = p.event_time ? `<span class="cal-badge">⏰ ${p.event_time}</span>` : "";
-        const icon = CAL_CAT_ICONS[p.category] || "▫️";
-
-        const card = document.createElement("div");
-        card.className = `cal-ev-card cat-${p.category || "normal"}`;
-        card.innerHTML = `
-          <div style="flex:1; min-width:0;">
-            <div class="cal-ev-title">${icon} ${escapeHtml(p.title)}</div>
-            <div class="cal-ev-meta">
-              <span>📅 ${dateLbl}</span>
-              ${timeBadge}
-              ${badgeHtml}
-            </div>
-          </div>
-          <div class="cal-ev-btns">
-            <button class="cal-move-btn" onclick="openCalMove(${p.id})">↻</button>
-            <button class="cal-done-btn" onclick="markCalDone(${p.id})">✓</button>
-            <button class="del-btn" onclick="deleteCalEvent(${p.id})">✕</button>
-          </div>
-        `;
-        container.appendChild(card);
+      const dayActive = activePlans.filter(p => {
+        if (calSelectedDate === todayStr) return p.start_date <= todayStr;
+        return p.start_date <= calSelectedDate && p.end_date >= calSelectedDate;
       });
+      const dayDone = donePlans.filter(p => p.start_date <= calSelectedDate && p.end_date >= calSelectedDate);
+
+      if (dayActive.length === 0 && dayDone.length === 0) {
+        container.innerHTML = `<div style="text-align:center; padding:26px; color:#64748B; font-size:14px;">No plans for ${calSelectedDate.split("-").reverse().join(".")}.</div>`;
+        return;
+      }
+
+      dayActive.forEach(p => container.appendChild(buildCalCard(p, todayDt, false)));
+      if (dayDone.length > 0) {
+        const div = document.createElement("div");
+        div.className = "cal-hist-divider";
+        div.textContent = `Completed (${dayDone.length})`;
+        container.appendChild(div);
+        dayDone.forEach(p => container.appendChild(buildCalCard(p, todayDt, true)));
+      }
+    }
+
+    async function restoreCalEvent(id) {
+      try {
+        await fetch(`${API_BASE}/api/calendar/${id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ is_done: 0 })
+        });
+        await fetchCalendar();
+      } catch (err) {}
     }
 
     async function createCalEvent() {
