@@ -297,7 +297,7 @@
     .shop-act-btn { flex: 1; padding: 11px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.06); color: #E2E8F0; font-size: 13px; font-weight: 700; cursor: pointer; }
     .shop-act-btn.clear { background: rgba(239, 68, 68, 0.18); border-color: rgba(239, 68, 68, 0.35); color: #FCA5A5; }
 
-  /* NOTES & TASKS PROGRESS + STACKED TITLE */
+    /* NOTES & TASKS PROGRESS + STACKED TITLE */
     .card-header { position: relative; overflow: hidden; }
     .card-prog-fill { position: absolute; left: 0; top: 0; bottom: 0; z-index: 0; pointer-events: none; transition: width 0.3s ease, background 0.3s ease; }
     .card-prog-fill.progress { background: linear-gradient(90deg, rgba(245, 158, 11, 0.32), rgba(251, 191, 36, 0.22)); }
@@ -311,6 +311,20 @@
     .prog-badge.progress { background: rgba(245, 158, 11, 0.25); color: #FDE68A; border: 1px solid rgba(245, 158, 11, 0.45); }
     .prog-badge.done { background: rgba(22, 163, 74, 0.28); color: #86EFAC; border: 1px solid rgba(34, 197, 94, 0.5); }
     .task-title-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+
+    /* FINANCE INBOX (PENDING PURCHASES) */
+    .fin-inbox-wrap { background: rgba(37, 99, 235, 0.12); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 14px; padding: 12px; margin-bottom: 14px; }
+    .fin-inbox-head { display: flex; justify-content: space-between; align-items: center; cursor: pointer; font-weight: 700; font-size: 14px; color: #93C5FD; }
+    .fin-inbox-list { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+    .fin-inbox-item { background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 10px; }
+    .fin-inbox-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .fin-inbox-scope { display: flex; gap: 6px; margin-bottom: 8px; }
+    .fin-inbox-scope button { flex: 1; padding: 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.05); color: #94A3B8; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .fin-inbox-scope button.active-p { background: #2563EB; color: #fff; border-color: #3B82F6; }
+    .fin-inbox-scope button.active-s { background: #10B981; color: #fff; border-color: #34D399; }
+    .fin-inbox-cats { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+    .fin-inbox-cat-btn { flex-shrink: 0; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.12); color: #F8FAFC; border-radius: 10px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 4px; }
+    .fin-inbox-cat-btn:active { transform: scale(0.95); }
     
   </style>
 </head>
@@ -507,6 +521,8 @@
         <button class="fin-nav-arrow" onclick="shiftFinPeriod(1)">»</button>
       </div>
     </div>
+
+    <div id="fin-inbox-container"></div>
 
     <!-- Shared Dark Backdrop for Modals -->
     <div id="fin-backdrop" class="fin-backdrop" onclick="closeAllFinModals()"></div>
@@ -1056,7 +1072,8 @@
         !n.title.startsWith(TASTE_PREFIX) &&
         !n.title.startsWith('[SHOP_CHIPS]') &&
         !n.title.startsWith('[UI_SETTINGS]') &&
-        !n.title.startsWith('[MEDIA]')
+        !n.title.startsWith('[MEDIA]') && 
+        n.title !== "[FIN_INBOX]"
           
       );
 
@@ -1462,6 +1479,10 @@
     let editingFinAccount = "Card";
     let finAccEditMode = "add";
     let finAccSource = "Salary";
+
+   const FIN_INBOX_PREFIX = "[FIN_INBOX]";
+    let finInboxOpen = false;
+    let finInboxTargets = {}; // itemId -> true (Family) / false (Personal)
 
     const DEFAULT_FIN_CATEGORIES = [
       { id: "home", name: "Home", icon: "🏠", color: "#3B82F6" },
@@ -2304,6 +2325,136 @@
           ${catsHtml}
         `;
       }
+     renderFinInbox();
+    }
+
+  function getFinInboxRecord() {
+      return allData.find(n => n.title === FIN_INBOX_PREFIX && !n.is_shared);
+    }
+
+    function getFinInboxItems() {
+      const rec = getFinInboxRecord();
+      if (!rec) return [];
+      try {
+        const arr = JSON.parse(rec.content);
+        return Array.isArray(arr) ? arr : [];
+      } catch (e) { return []; }
+    }
+
+    async function saveFinInboxItems(items) {
+      const rec = getFinInboxRecord();
+      if (!rec) return;
+      const contentStr = JSON.stringify(items);
+      rec.content = contentStr;
+      renderFinance();
+      try {
+        await fetch(`${API_BASE}/api/notes/${rec.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", "x-user-id": String(currentUserId), "x-family-key": localStorage.getItem("hh_family_key") || "", "ngrok-skip-browser-warning": "true" },
+          body: JSON.stringify({ content: contentStr })
+        });
+      } catch (e) {}
+    }
+
+    function toggleFinInbox() {
+      finInboxOpen = !finInboxOpen;
+      renderFinInbox();
+    }
+
+    function setFinInboxTarget(itemId, toFamily) {
+      finInboxTargets[itemId] = toFamily;
+      renderFinInbox();
+    }
+
+    async function ignoreFinInboxItem(itemId) {
+      const items = getFinInboxItems().filter(i => i.id !== itemId);
+      await saveFinInboxItems(items);
+    }
+
+    async function assignFinInboxItem(itemId, catName) {
+      const items = getFinInboxItems();
+      const item = items.find(i => i.id === itemId);
+      if (!item) return;
+
+      const toFamily = !!finInboxTargets[itemId];
+      const prevScope = isFinShared;
+      isFinShared = toFamily;
+      const state = getFinState();
+
+      state.accounts.Card = (state.accounts.Card || 0) - item.amount;
+      state.transactions.unshift({
+        id: Date.now(),
+        type: "expense",
+        category: catName,
+        account: "Card",
+        amount: item.amount,
+        note: (item.merchant && item.merchant !== "Card Purchase") ? item.merchant : "",
+        user: detectDefaultActor(),
+        date: new Date().toISOString()
+      });
+
+      await saveFinState(state);
+      isFinShared = prevScope;
+
+      const remaining = items.filter(i => i.id !== itemId);
+      await saveFinInboxItems(remaining);
+    }
+
+    function renderFinInbox() {
+      const box = document.getElementById("fin-inbox-container");
+      if (!box) return;
+      if (isFinShared) { box.innerHTML = ""; return; }
+
+      const items = getFinInboxItems();
+      if (items.length === 0) { box.innerHTML = ""; return; }
+
+      const sumPending = items.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+      const personalCats = getFinState().categories || DEFAULT_FIN_CATEGORIES;
+
+      const prevScope = isFinShared;
+      isFinShared = true;
+      const familyCats = getFinState().categories || DEFAULT_FIN_CATEGORIES;
+      isFinShared = prevScope;
+
+      let listHtml = "";
+      if (finInboxOpen) {
+        listHtml = `<div class="fin-inbox-list">` + items.map(item => {
+          const toFamily = !!finInboxTargets[item.id];
+          const cats = toFamily ? familyCats : personalCats;
+          const titleText = (item.merchant && item.merchant !== "Card Purchase") ? item.merchant : "Card Purchase";
+          return `
+            <div class="fin-inbox-item">
+              <div class="fin-inbox-top">
+                <div>
+                  <div style="font-weight:700; font-size:14px; color:#fff;">${escapeHtml(titleText)}</div>
+                  <div style="font-size:11px; color:#94A3B8;">${escapeHtml(item.created_at || "")} • ${escapeHtml(item.source || "Wallet")}</div>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <span style="font-weight:800; font-size:15px; color:#F87171;">-${Number(item.amount).toLocaleString()} ₪</span>
+                  <button class="del-btn" onclick="ignoreFinInboxItem(${item.id})">✕</button>
+                </div>
+              </div>
+              <div class="fin-inbox-scope">
+                <button class="${!toFamily ? 'active-p' : ''}" onclick="setFinInboxTarget(${item.id}, false)">👤 Personal</button>
+                <button class="${toFamily ? 'active-s' : ''}" onclick="setFinInboxTarget(${item.id}, true)">👨‍👩‍👧 Move to Family</button>
+              </div>
+              <div class="fin-inbox-cats">
+                ${cats.map(c => `<button class="fin-inbox-cat-btn" onclick="assignFinInboxItem(${item.id}, '${c.name.replace(/'/g, "\\'")}')">${c.icon} ${escapeHtml(c.name)}</button>`).join('')}
+              </div>
+            </div>
+          `;
+        }).join('') + `</div>`;
+      }
+
+      box.innerHTML = `
+        <div class="fin-inbox-wrap">
+          <div class="fin-inbox-head" onclick="toggleFinInbox()">
+            <span>📥 Pending Purchases (${items.length} • -${sumPending.toLocaleString()} ₪)</span>
+            <span>${finInboxOpen ? '▲' : '▼'}</span>
+          </div>
+          ${listHtml}
+        </div>
+      `;
     }
   
     /* --- MODULE: PLACES (TRAVEL & RESTO/BARS) --- */
