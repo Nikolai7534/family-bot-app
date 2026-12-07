@@ -551,6 +551,7 @@
     const plainNotes = notes.filter(n =>
       !n.title.startsWith("[WISH") && !n.title.startsWith("[ORDER]") &&
       !n.title.startsWith("[TASK_") && !n.title.startsWith("[FIN]") &&
+      !n.title.startsWith("[FIN_INBOX]") &&
       !n.title.startsWith("[PLACE_") && !n.title.startsWith("[TASTE]") &&
       !n.title.startsWith("[MEDIA]") &&
       !n.title.startsWith("[SHOP_CHIPS]") && !n.title.startsWith(SETTINGS_TITLE)
