@@ -3252,12 +3252,18 @@
       }
 
       if (active.length > 0) {
-        container.innerHTML += `<div class="shop-sec-title">Need to Order (${active.length})</div>`;
+        const hdrA = document.createElement("div");
+        hdrA.className = "shop-sec-title";
+        hdrA.textContent = `Need to Order (${active.length})`;
+        container.appendChild(hdrA);
         active.forEach(item => container.appendChild(buildShopCard(item)));
       }
 
       if (bought.length > 0) {
-        container.innerHTML += `<div class="shop-sec-title">In Cart (${bought.length})</div>`;
+        const hdrB = document.createElement("div");
+        hdrB.className = "shop-sec-title";
+        hdrB.textContent = `In Cart (${bought.length})`;
+        container.appendChild(hdrB);
         bought.forEach(item => container.appendChild(buildShopCard(item)));
       }
     }
